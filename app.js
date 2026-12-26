@@ -191,9 +191,8 @@
         '<label>Your full name</label><input name="name" required>' +
         '<label>Which branch is this phone for?</label><select name="branch">' + branchOpts() + '</select>' +
         '<div id="codewrap"' + (ACCESS_CODES[BRANCHES[0]] ? '' : ' hidden') + '><label>Access code</label><input name="code" autocomplete="off"></div>' +
-        '<label>Create a 6-digit PIN</label><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' +
+        '<label>Create a 6-digit PIN</label><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="pinerr" style="min-height:0;margin-top:4px"></div>' +
         '<label>Confirm PIN</label><div class="pw"><input class="pin" type="password" name="pin2" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' +
-        (S.accounts.length ? '<label>PIN of an account already on this phone</label><div class="pw"><input class="pin" type="password" name="auth" inputmode="numeric" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' : '') +
         '<div class="err" id="err"></div><button class="btn">Create account</button></form>' +
         '<button class="link" data-act="wel-back" style="color:#666">Back</button>';
     } else if (w === 'login' && S.accounts.length) {
@@ -305,7 +304,7 @@
       '<div class="card"><b>Send to the church office</b><p class="muted" style="margin:6px 0 4px">Last sent: <b>' + last + '</b></p>' +
       '<div class="row"><div class="grow"><label>From</label><input type="date" id="wfrom" value="' + wf + '"></div><div class="grow"><label>To</label><input type="date" id="wto" value="' + today() + '"></div></div>' +
       '<button class="btn" style="margin-top:12px" data-act="send-week">Send weekly file</button>' +
-      '<button class="link" data-act="save-week" style="color:#555">Save to phone instead of sharing</button>' +
+      '<button class="link" data-act="save-week" style="color:#555">Save to device</button>' +
       '<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Other files</summary><div class="row wrap" style="margin-top:8px"><button class="btn line sm grow" data-act="send-this">This gathering (CSV)</button><button class="btn line sm grow" data-act="send-all">Everything (CSV)</button><button class="btn line sm grow" data-act="send-members">Member list (CSV)</button></div></details></div>' +
       '<h3>Member list</h3><div class="card"><label class="btn dark" style="display:block;text-align:center">Load member list file<input type="file" accept=".csv,text/csv" id="impfile" hidden></label></div>' +
       '<h3>Backup</h3><div class="card"><div class="row"><button class="btn line sm grow" data-act="backup">Save backup</button><label class="btn line sm grow" style="text-align:center">Restore<input type="file" accept=".json" id="resfile" hidden></label></div></div>' +
@@ -644,7 +643,7 @@
   }
 
   /* ---------- events ---------- */
-  let tapN = 0, tapT = 0;
+  let tapN = 0, tapT = 0, pinTimer = 0;
   document.addEventListener('click', async (e) => {
     if (e.target.closest('.wel .ttl')) { const n = Date.now(); tapN = n - tapT < 1500 ? tapN + 1 : 1; tapT = n; if (tapN >= 5) { tapN = 0; session.adm = true; renderWelcome(); } return; }
     const t = e.target.closest('[data-tab],[data-mark],[data-filter],[data-act],[data-af],[data-ml]'); if (!t) return;
@@ -733,9 +732,10 @@
       if (ACCESS_CODES[v.branch] && (v.code || '').trim() !== ACCESS_CODES[v.branch]) { $('#err').textContent = 'The access code is not correct. Ask the church office.'; return; }
       const nm = v.name.trim();
       const bname = v.branch;
-      if (S.accounts.length) {
-        let ok = false; for (const a of S.accounts) { if (a.pin === null || (await sha(a.salt + (v.auth || ''))) === a.pin) { ok = true; break; } }
-        if (!ok) { $('#err').textContent = 'That PIN does not match an account on this phone.'; return; }
+      for (const a of S.accounts) {
+        if (a.pin !== null && (await sha(a.salt + v.pin)) === a.pin) {
+          const pe = $('#pinerr'); pe.textContent = 'PIN already exists'; clearTimeout(pinTimer); pinTimer = setTimeout(() => { pe.textContent = ''; }, 3000); return;
+        }
       }
       if (S.accounts.some((a) => a.name.toLowerCase() === nm.toLowerCase() && a.branch === bname)) { $('#err').textContent = 'That account already exists on this phone. Use Sign in.'; return; }
       const salt = Math.random().toString(36).slice(2);
