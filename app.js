@@ -181,6 +181,7 @@
     ui.date = sundays[0]; save();
   }
 
+  const branchOpts = () => BRANCHES.map((b) => '<option>' + esc(b) + '</option>').join('') + (session.adm ? '<option>' + ADMIN + '</option>' : '');
   /* ---------- welcome / sign in ---------- */
   function renderWelcome() {
     const w = session.wel; let body = '';
@@ -188,8 +189,7 @@
     if (w === 'setup') {
       body = '<h3 style="margin-top:0">Create account</h3><form id="setupForm" autocomplete="off">' +
         '<label>Your full name</label><input name="name" required>' +
-        '<label>Which branch is this phone for?</label><select name="branch">' + BRANCHES.map((b) => '<option>' + b + '</option>').join('') + '<option>' + COMBINED + '</option><option>' + ADMIN + '</option><option value="__new">Another branch…</option></select>' +
-        '<div id="newbr" hidden><label>Branch name</label><input name="newbranch" autocomplete="off"></div>' +
+        '<label>Which branch is this phone for?</label><select name="branch">' + branchOpts() + '</select>' +
         '<div id="codewrap"' + (ACCESS_CODES[BRANCHES[0]] ? '' : ' hidden') + '><label>Access code</label><input name="code" autocomplete="off"></div>' +
         '<label>Create a 6-digit PIN</label><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' +
         '<label>Confirm PIN</label><div class="pw"><input class="pin" type="password" name="pin2" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' +
@@ -197,8 +197,8 @@
         '<div class="err" id="err"></div><button class="btn">Create account</button></form>' +
         '<button class="link" data-act="wel-back" style="color:#666">Back</button>';
     } else if (w === 'login' && S.accounts.length) {
-      const a0 = S.accounts[0];
-      body = '<form id="loginForm">' + (S.accounts.length > 1 ? '<label>Account</label><select name="acct">' + S.accounts.map((a, i) => '<option value="' + i + '">' + esc(a.name) + ' · ' + esc(a.branch) + '</option>').join('') + '</select><label>PIN</label>' : '<label>' + esc(a0.name) + ' · ' + esc(a0.branch) + '</label>') + '<div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" maxlength="6" placeholder="PIN" autofocus required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="err"></div><button class="btn">Sign in</button></form>' +
+      const all = S.accounts.map((a, i) => ({ a, i })), shown = all.filter((x) => session.adm || x.a.branch !== ADMIN), L = shown.length ? shown : all;
+      body = '<form id="loginForm">' + (L.length > 1 ? '<label>Account</label><select name="acct">' + L.map((x) => '<option value="' + x.i + '">' + esc(x.a.name) + ' · ' + esc(x.a.branch) + '</option>').join('') + '</select><label>PIN</label>' : '<input type="hidden" name="acct" value="' + L[0].i + '"><label>' + esc(L[0].a.name) + ' · ' + esc(L[0].a.branch) + '</label>') + '<div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" maxlength="6" placeholder="PIN" autofocus required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="err"></div><button class="btn">Sign in</button></form>' +
         '<div class="row" style="justify-content:space-between"><button class="link" data-act="wel-back" style="color:#666">Back</button><button class="link" data-act="forgot" style="color:#666">Forgot PIN?</button></div>';
     } else {
       body = verse + '<button class="btn" data-act="wel-login">Sign in</button><button class="btn line" data-act="wel-setup">Create account</button>';
@@ -544,7 +544,7 @@
   const A_count = (b) => amemAll().filter((m) => m.branch === b).length;
   function aMore() {
     $('#view').innerHTML = '<div class="card"><b>Backup</b><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="backup">Save backup</button><label class="btn line sm grow" style="text-align:center">Restore<input type="file" accept=".json" id="resfile" hidden></label></div></div>' +
-      '<h3>Branches</h3><div class="list">' + S.branches.map((b) => '<div class="mem"><div class="grow"><div class="nm">' + esc(b.name) + '</div><small>' + esc(b.prefix) + ' · ' + A_count(b.name) + ' members imported</small></div><button class="chip" data-act="del-branch" data-b="' + esc(b.name) + '">Remove</button></div>').join('') + '</div><button class="btn line" style="margin-top:8px" data-act="add-branch">+ Add branch</button>' +
+      '<h3>Branches</h3><div class="list">' + S.branches.map((b) => '<div class="mem"><div class="grow"><div class="nm">' + esc(b.name) + '</div><small>' + esc(b.prefix) + ' · ' + A_count(b.name) + ' members imported</small></div><button class="chip" data-act="del-branch" data-b="' + esc(b.name) + '">Remove</button></div>').join('') + '</div><button class="btn line" style="margin-top:8px" data-act="add-branch">+ Add branch</button><button class="btn line" style="margin-top:8px" data-act="branch-file">Branch list file</button>' +
       '<h3>This phone</h3><div class="card"><p class="muted" style="margin:0">Signed in as <b>' + esc(S.setup.name) + '</b> · Administrator</p><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="change-pin">Change PIN</button><button class="btn line sm grow" data-act="lock">Sign out</button></div></div>' +
       '<h3>Accounts on this phone</h3><div class="list">' + S.accounts.map((a, i) => '<div class="mem"><div class="grow"><div class="nm">' + esc(a.name) + '</div><small>' + esc(a.branch) + (S.setup === a ? ' · signed in' : '') + '</small></div><button class="chip" data-act="del-acc" data-i="' + i + '">Delete</button></div>').join('') + '</div>' +
       '<h3>Clear records</h3><div class="card"><button class="btn danger" data-act="a-clear">Clear all imported branch data</button><button class="btn danger" style="margin-top:8px" data-act="wipe-admin">Delete everything</button></div>';
@@ -644,7 +644,9 @@
   }
 
   /* ---------- events ---------- */
+  let tapN = 0, tapT = 0;
   document.addEventListener('click', async (e) => {
+    if (e.target.closest('.wel .ttl')) { const n = Date.now(); tapN = n - tapT < 1500 ? tapN + 1 : 1; tapT = n; if (tapN >= 5) { tapN = 0; session.adm = true; renderWelcome(); } return; }
     const t = e.target.closest('[data-tab],[data-mark],[data-filter],[data-act],[data-af],[data-ml]'); if (!t) return;
     if (t.dataset.ml !== undefined) { ui.ml = t.dataset.ml === '1'; fillMembers(); return; }
     if (t.dataset.af) { ui.af = t.dataset.af; fillAMem(); return; }
@@ -657,7 +659,7 @@
       case 'wel-login': if (!S.accounts.length) { toast('No account on this phone yet. Tap Create account.'); break; } session.wel = 'login'; renderWelcome(); break;
       case 'wel-back': session.wel = 'start'; renderWelcome(); break;
       case 'forgot': if (confirm('If you forgot a PIN, this phone must be reset: all accounts and records on it are deleted. Restore from your latest backup afterwards. Reset now?') && confirm('Delete all accounts and records on this phone?')) { S = blank(); save(); session.wel = 'start'; renderWelcome(); } break;
-      case 'lock': session.ok = false; S.setup = null; session.wel = 'start'; render(); break;
+      case 'lock': session.ok = false; S.setup = null; session.adm = false; session.wel = 'start'; render(); break;
       case 'close-modal': closeModal(); break;
       case 'add-member': memberForm(null); break;
       case 'edit-member': memberForm(S.members.find((m) => m.id === id)); break;
@@ -698,6 +700,7 @@
       case 'clear-att': case 'clear-mem': case 'wipe': toolForm(act); break;
       case 'eye': { const i = t.previousElementSibling, show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.textContent = show ? 'Hide' : 'Show'; break; }
       case 'add-branch': branchForm(); break;
+      case 'branch-file': await outFile('branches.json', JSON.stringify(S.branches.map((b) => ({ name: b.name, prefix: b.prefix })), null, 2), 'application/json', true); toast('branches.json saved'); break;
       case 'go-ns': ui.tab = 'a-mem'; ui.af = 'ns'; render(); break;
       case 'del-branch': {
         const b = t.dataset.b; if (A_count(b)) { toast(b + ' still has imported members'); break; }
@@ -718,7 +721,7 @@
     else if (e.target.id === 'agath') { ui.ag = e.target.value; ui.adate = ''; aOver(); }
     else if (e.target.id === 'amonth') { ui.amonth = e.target.value; }
     else if (e.target.id === 'admfiles') importAdminFiles(Array.from(e.target.files));
-    else if (e.target.name === 'branch' && e.target.closest('#setupForm')) { const cw = $('#codewrap'); cw.hidden = !ACCESS_CODES[e.target.value]; $('#newbr').hidden = e.target.value !== '__new'; }
+    else if (e.target.name === 'branch' && e.target.closest('#setupForm')) { const cw = $('#codewrap'); cw.hidden = !ACCESS_CODES[e.target.value] }
     else if (e.target.id === 'impfile') importMembers(e.target.files[0]);
     else if (e.target.id === 'resfile') restore(e.target.files[0]);
   });
@@ -729,20 +732,13 @@
       if (v.pin !== v.pin2) { $('#err').textContent = 'The PINs do not match.'; return; }
       if (ACCESS_CODES[v.branch] && (v.code || '').trim() !== ACCESS_CODES[v.branch]) { $('#err').textContent = 'The access code is not correct. Ask the church office.'; return; }
       const nm = v.name.trim();
-      let bname = v.branch;
-      if (bname === '__new') {
-        const typed = (v.newbranch || '').replace(/\s+/g, ' ').trim();
-        if (!typed) { $('#err').textContent = 'Type the branch name.'; return; }
-        if ([COMBINED, ADMIN, 'Other church'].some((x) => x.toLowerCase() === typed.toLowerCase())) { $('#err').textContent = 'That name cannot be used for a branch.'; return; }
-        bname = BRANCHES.find((b) => b.toLowerCase() === typed.toLowerCase()) || typed.slice(0, 40);
-      }
+      const bname = v.branch;
       if (S.accounts.length) {
         let ok = false; for (const a of S.accounts) { if (a.pin === null || (await sha(a.salt + (v.auth || ''))) === a.pin) { ok = true; break; } }
         if (!ok) { $('#err').textContent = 'That PIN does not match an account on this phone.'; return; }
       }
       if (S.accounts.some((a) => a.name.toLowerCase() === nm.toLowerCase() && a.branch === bname)) { $('#err').textContent = 'That account already exists on this phone. Use Sign in.'; return; }
       const salt = Math.random().toString(36).slice(2);
-      if (v.branch === '__new') addBranch(bname);
       const acct = { name: nm, branch: bname, salt, pin: await sha(salt + v.pin) }; S.accounts.push(acct); S.setup = acct; save(); session.ok = true; ui.tab = isAdmin() ? 'a-imp' : 'more'; render(); toast('Welcome, ' + S.setup.name);
     } else if (f.id === 'loginForm') {
       if (Date.now() < session.lockUntil) { $('#err').textContent = 'Too many tries. Wait ' + Math.ceil((session.lockUntil - Date.now()) / 1000) + ' seconds.'; return; }
@@ -816,6 +812,16 @@
   const params = new URLSearchParams(location.search);
   if (params.get('demo') === '1' && !S.accounts.length) { seedDemo(); session.ok = true; }
   if (params.get('tab')) ui.tab = params.get('tab');
+  fetch('branches.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).then((list) => {
+    let ch = false;
+    (Array.isArray(list) ? list : []).forEach((b) => {
+      const name = b && String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 40), pre = b && String(b.prefix || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+      if (!name || BRANCHES.some((x) => x.toLowerCase() === name.toLowerCase()) || [COMBINED, ADMIN].indexOf(name) >= 0) return;
+      if (pre && !S.branches.some((x) => x.prefix === pre)) S.branches.push({ name, prefix: pre }); else addBranch(name);
+      ch = true;
+    });
+    if (ch) { save(); const sel = $('#setupForm select[name=branch]'); if (sel) { const cur = sel.value; sel.innerHTML = branchOpts(); sel.value = cur; } }
+  }).catch(() => {});
   render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
