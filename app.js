@@ -4,9 +4,9 @@
   'use strict';
 
   /* ---------- settings you may want to change ---------- */
-  const BRANCHES = ['Durban', 'Molweni', 'Mbumbulu'];
+  const DEFAULT_BRANCHES = [{ name: 'Durban', prefix: 'DBN' }, { name: 'Molweni', prefix: 'MOL' }, { name: 'Mbumbulu', prefix: 'MBU' }];
+  const BRANCHES = [], PREFIX = {};   /* filled from the saved branch list (the Administrator can add branches) */
   const COMBINED = 'Combined Gathering';
-  const PREFIX = { Durban: 'DBN', Molweni: 'MOL', Mbumbulu: 'MBU' };
   const AGE_GROUPS = ['Sunday School', 'Youth', 'Adult'];
   const SS_MAX_AGE = 12;      // up to this age = Sunday School (to be confirmed by the church)
   const YOUTH_MAX_AGE = 35;   // up to this age = Youth, older = Adult (to be confirmed)
@@ -31,24 +31,46 @@
   const shortDate = (s) => new Date(s.split('|')[0] + 'T12:00:00').toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
 
   /* ---------- state ---------- */
-  let S = load();
+  let S = load(); syncBranches();
   const session = { ok: false, wel: 'start', fails: 0, lockUntil: 0 };
   const ui = { tab: 'attendance', date: today(), g: defaultG(today()), q: '', filter: 'all', mq: '' };
   const ses = () => ui.date + '|' + ui.g;
   const slab = (k) => shortDate(k) + ' · ' + (k.split('|')[1] || MAIN);
 
-  function blank() { return { setup: null, members: [], marks: {}, visitors: [], n: 1, lastExport: 0, admin: { att: {}, mem: {}, files: [] } }; }
-  function load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.members) { d.admin = d.admin || { att: {}, mem: {}, files: [] }; Object.keys(d.marks || {}).forEach((k) => { if (k.indexOf('|') < 0) { d.marks[k + '|' + MAIN] = d.marks[k]; delete d.marks[k]; } }); return d; } } catch (e) {} return blank(); }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save. Is the phone storage full?'); } }
+  function blank() { return { branches: DEFAULT_BRANCHES.map((b) => Object.assign({}, b)), setup: null, accounts: [], members: [], marks: {}, visitors: [], n: 1, lastExport: 0, admin: { att: {}, mem: {}, files: [] } }; }
+  function norm(d) {
+    d.admin = d.admin || { att: {}, mem: {}, files: [] };
+    if (!d.branches || !d.branches.length) d.branches = DEFAULT_BRANCHES.map((b) => Object.assign({}, b));
+    d.accounts = d.accounts || [];
+    if (d.setup && !d.accounts.length) d.accounts = [d.setup];
+    d.setup = null;
+    d.marks = d.marks || {}; d.visitors = d.visitors || [];
+    Object.keys(d.marks).forEach((k) => { if (k.indexOf('|') < 0) { d.marks[k + '|' + MAIN] = d.marks[k]; delete d.marks[k]; } });
+    return d;
+  }
+  const ser = () => JSON.stringify(Object.assign({}, S, { setup: null }));
+  function load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.members) return norm(d); } catch (e) {} return blank(); }
+  function syncBranches() { BRANCHES.length = 0; Object.keys(PREFIX).forEach((k) => delete PREFIX[k]); S.branches.forEach((b) => { BRANCHES.push(b.name); PREFIX[b.name] = b.prefix; }); }
+  function addBranch(name) {
+    name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40); if (!name) return null;
+    const ex = BRANCHES.find((b) => b.toLowerCase() === name.toLowerCase()); if (ex) return ex;
+    if ([COMBINED, ADMIN, 'Other church'].some((x) => x.toLowerCase() === name.toLowerCase())) return null;
+    let base = name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase(); if (base.length < 2) base = (base + 'XXX').slice(0, 3);
+    let p = base, n = 2; while (S.branches.some((b) => b.prefix === p)) p = base + (n++);
+    S.branches.push({ name, prefix: p }); syncBranches(); return name;
+  }
+  function save() { syncBranches(); try { localStorage.setItem(KEY, ser()); } catch (e) { toast('Could not save. Is the phone storage full?'); } }
   function nid() { return 'v' + Date.now().toString(36) + (S.n++); }
 
   /* ---------- helpers ---------- */
   const isCombined = () => S.setup && S.setup.branch === COMBINED;
   const myBranch = () => S.setup.branch;
-  function visible() { return isCombined() ? S.members : S.members.filter((m) => m.branch === myBranch()); }
+  function mine() { return isCombined() ? S.members : S.members.filter((m) => m.branch === myBranch()); }
+  function visible() { return mine().filter((m) => !m.left); }
+  const onDate = (d) => mine().filter((m) => !m.left || m.left >= d.split('|')[0]);
   function nextId(branch) {
     const p = PREFIX[branch]; let max = 0;
-    S.members.forEach((m) => { if (m.id.startsWith(p + '-')) max = Math.max(max, parseInt(m.id.slice(4), 10) || 0); });
+    S.members.forEach((m) => { if (m.id.startsWith(p + '-')) max = Math.max(max, parseInt(m.id.slice(p.length + 1), 10) || 0); });
     return p + '-' + String(max + 1).padStart(4, '0');
   }
   function ageGroupFor(dob) {
@@ -66,7 +88,7 @@
     S.lastMark = Date.now(); save();
   }
   function counts(date) {
-    const mem = visible(); let p = 0, a = 0;
+    const mem = onDate(date); let p = 0, a = 0;
     mem.forEach((m) => { const v = markOf(date, m.id); if (v === 'P') p++; else if (v === 'A') a++; });
     const vis = S.visitors.filter((v) => v.date + '|' + (v.g || MAIN) === date);
     const cross = vis.filter((v) => v.home !== myBranch()).length;
@@ -114,7 +136,7 @@
     const rows = [['ServiceDate', 'Gathering', 'RecordingBranch', 'MemberID', 'FullName', 'HomeBranch', 'AgeGroup', 'Status', 'Type', 'RecordedBy']];
     keys.forEach((k) => {
       const d = k.split('|')[0], g = k.split('|')[1] || MAIN;
-      visible().forEach((m) => {
+      mine().filter((m) => !m.left || m.left >= d).forEach((m) => {
         const v = markOf(k, m.id);
         rows.push([d, g, branchTag(), m.id, m.name, m.branch, m.age, v === 'P' ? 'Present' : v === 'A' ? 'Absent' : 'Not marked', 'Member', S.setup.name]);
       });
@@ -126,7 +148,7 @@
   function weekPack(from, to) {
     const keys = serviceDates().filter((k) => { const d = k.split('|')[0]; return d >= from && d <= to; });
     if (!keys.length) return null;
-    const mrows = [['MemberID', 'FullName', 'Gender', 'DateOfBirth', 'AgeGroup', 'HomeBranch', 'Contact']].concat(visible().map((m) => [m.id, m.name, m.gender, m.dob, m.age, m.branch, m.phone]));
+    const mrows = [['MemberID', 'FullName', 'Gender', 'DateOfBirth', 'AgeGroup', 'HomeBranch', 'Contact', 'LeftDate']].concat(mine().map((m) => [m.id, m.name, m.gender, m.dob, m.age, m.branch, m.phone, m.left || '']));
     const man = { app: 'charis-attendance', version: 2, branch: branchTag(), from, to, created: new Date().toISOString(), recordedBy: S.setup.name, membersComplete: !isCombined(), gatherings: Array.from(new Set(keys.map((k) => k.split('|')[1]))) };
     return zip([{ name: 'manifest.json', data: JSON.stringify(man, null, 1) }, { name: 'attendance.csv', data: toCSV(attendanceRows(keys)) }, { name: 'members.csv', data: toCSV(mrows) }]);
   }
@@ -137,7 +159,7 @@
     const first = ['Thando', 'Sipho', 'Nomsa', 'Bheki', 'Zanele', 'Lungile', 'Mandla', 'Thabo', 'Nokuthula', 'Sbu', 'Ayanda', 'Busisiwe', 'Sandile', 'Nonhlanhla', 'Mthunzi', 'Palesa', 'Lwazi', 'Zodwa', 'Siyabonga', 'Thuli', 'Musa', 'Andile', 'Phumzile', 'Jabu', 'Nandi', 'Vusi', 'Khanyisile', 'Themba', 'Ntombi', 'Sizwe', 'Lindiwe', 'Bongani', 'Precious', 'Nkosi', 'Fezile', 'Londiwe'];
     const last = ['Mkhize', 'Dlamini', 'Ndlovu', 'Zulu', 'Khumalo', 'Ngcobo', 'Cele', 'Shange', 'Mthembu', 'Nxumalo', 'Biyela', 'Sithole'];
     const plan = [['Durban', 14], ['Molweni', 12], ['Mbumbulu', 10]]; let k = 0;
-    S.setup = { name: 'Sample Worker', branch: 'Durban', salt: 's', pin: null };
+    S.setup = { name: 'Sample Worker', branch: 'Durban', salt: 's', pin: null }; S.accounts = [S.setup];
     plan.forEach(([b, cnt]) => {
       for (let i = 0; i < cnt; i++, k++) {
         S.members.push({ id: PREFIX[b] + '-' + String(i + 1).padStart(4, '0'), name: first[k % first.length] + ' ' + last[(k * 5) % last.length], gender: k % 2 ? 'Female' : 'Male', dob: '', age: AGE_GROUPS[k % 7 === 0 ? 0 : k % 5 === 0 ? 1 : (k % 3 === 0 ? 1 : 2)], branch: b, phone: '07' + (1 + k % 8) + ' ' + String(100 + k * 7).slice(-3) + ' ' + String(1000 + k * 37).slice(-4) });
@@ -163,17 +185,20 @@
   function renderWelcome() {
     const w = session.wel; let body = '';
     const verse = '<div class="verse"><p>“' + esc(VERSE) + '”</p><small>Titus 2:11 (NKJV)</small></div>';
-    if (w === 'setup' && !S.setup) {
+    if (w === 'setup') {
       body = '<h3 style="margin-top:0">Create account</h3><form id="setupForm" autocomplete="off">' +
         '<label>Your full name</label><input name="name" required>' +
-        '<label>Which branch is this phone for?</label><select name="branch">' + BRANCHES.map((b) => '<option>' + b + '</option>').join('') + '<option>' + COMBINED + '</option><option>' + ADMIN + '</option></select>' +
+        '<label>Which branch is this phone for?</label><select name="branch">' + BRANCHES.map((b) => '<option>' + b + '</option>').join('') + '<option>' + COMBINED + '</option><option>' + ADMIN + '</option><option value="__new">Another branch…</option></select>' +
+        '<div id="newbr" hidden><label>Branch name</label><input name="newbranch" autocomplete="off"></div>' +
         '<div id="codewrap"' + (ACCESS_CODES[BRANCHES[0]] ? '' : ' hidden') + '><label>Access code</label><input name="code" autocomplete="off"></div>' +
-        '<label>Create a 6-digit PIN</label><input class="pin" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>' +
-        '<label>Confirm PIN</label><input class="pin" name="pin2" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>' +
+        '<label>Create a 6-digit PIN</label><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' +
+        '<label>Confirm PIN</label><div class="pw"><input class="pin" type="password" name="pin2" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' +
+        (S.accounts.length ? '<label>PIN of an account already on this phone</label><div class="pw"><input class="pin" type="password" name="auth" inputmode="numeric" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div>' : '') +
         '<div class="err" id="err"></div><button class="btn">Create account</button></form>' +
         '<button class="link" data-act="wel-back" style="color:#666">Back</button>';
-    } else if (w === 'login' && S.setup) {
-      body = '<form id="loginForm"><label>' + esc(S.setup.name) + ' · ' + esc(S.setup.branch) + '</label><input class="pin" name="pin" inputmode="numeric" maxlength="6" placeholder="PIN" autofocus required><div class="err" id="err"></div><button class="btn">Sign in</button></form>' +
+    } else if (w === 'login' && S.accounts.length) {
+      const a0 = S.accounts[0];
+      body = '<form id="loginForm">' + (S.accounts.length > 1 ? '<label>Account</label><select name="acct">' + S.accounts.map((a, i) => '<option value="' + i + '">' + esc(a.name) + ' · ' + esc(a.branch) + '</option>').join('') + '</select><label>PIN</label>' : '<label>' + esc(a0.name) + ' · ' + esc(a0.branch) + '</label>') + '<div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" maxlength="6" placeholder="PIN" autofocus required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="err"></div><button class="btn">Sign in</button></form>' +
         '<div class="row" style="justify-content:space-between"><button class="link" data-act="wel-back" style="color:#666">Back</button><button class="link" data-act="forgot" style="color:#666">Forgot PIN?</button></div>';
     } else {
       body = verse + '<button class="btn" data-act="wel-login">Sign in</button><button class="btn line" data-act="wel-setup">Create account</button>';
@@ -186,7 +211,7 @@
   const TABS = [['attendance', '✅', 'Attendance'], ['members', '👥', 'Members'], ['overview', '📊', 'Overview'], ['more', '⚙️', 'More']];
   function renderMain() {
     $('#app').innerHTML =
-      '<div class="hdr"><b>Charis Attendance</b><span class="grow"></span><button data-act="lock">🔒 Lock</button></div>' +
+      '<div class="hdr"><b>Charis Attendance</b><span class="grow"></span><button data-act="lock">Sign out</button></div>' +
       '<div class="sub"><span>' + esc(S.setup.branch) + '</span><span>' + esc(S.setup.name) + '</span></div>' +
       '<main id="view"></main><nav>' + TABS.map((t) => '<button class="' + (t[0] === ui.tab ? 'on' : '') + '" data-tab="' + t[0] + '"><i>' + t[1] + '</i>' + t[2] + '</button>').join('') + '</nav>';
     ({ attendance: vAttendance, members: vMembers, overview: vOverview, more: vMore })[ui.tab]();
@@ -201,7 +226,7 @@
   function vAttendance() {
     $('#view').innerHTML =
       '<div class="datebar"><div><label style="margin-top:0" id="datelab">Date</label><input type="date" id="sdate" value="' + ui.date + '"></div><div><label style="margin-top:0">Gathering</label><select id="sgath">' + GATHERINGS.map((g) => '<option value="' + esc(g) + '"' + (g === ui.g ? ' selected' : '') + '>' + esc(g) + '</option>').join('') + '</select></div></div>' +
-      '<div id="banner"></div><div class="kpis" id="kpis"></div>' +
+      '<div class="kpis" id="kpis"></div>' +
       '<div class="search"><input id="q" type="search" placeholder="Find member: name, ID or phone" value="' + esc(ui.q) + '" autocomplete="off"></div>' +
       '<div class="chips" id="chips"></div><div class="list" id="list"></div>' +
       '<div class="row wrap" style="margin-top:14px"><button class="btn line sm grow" data-act="visitor">+ Visitor from another branch</button><button class="btn dark sm grow" data-act="rest-absent">Mark the rest Absent</button></div>';
@@ -213,11 +238,9 @@
     $('#kpis').innerHTML =
       '<div class="kpi"><small>Registered Members</small><b>' + c.reg + '</b></div><div class="kpi p"><small>Present</small><b>' + c.p + '</b></div><div class="kpi a"><small>Absent</small><b>' + c.a + '</b></div>' +
       '<div class="kpi n"><small>Not Yet Marked</small><b>' + c.n + '</b></div><div class="kpi x"><small>Cross-Branch Attendees</small><b>' + c.cross + '</b></div><div class="kpi"><small>Total in church (incl. visitors)</small><b>' + (c.p + c.vis) + '</b></div>';
-    const unsent = S.lastMark && S.lastMark > (S.lastExport || 0);
-    $('#banner').innerHTML = unsent ? '<div class="banner">📤 You have records that are not sent yet. After the last gathering of the week go to <b>More</b> and tap <b>Send weekly file</b>.</div>' : '';
     $('#chips').innerHTML = [['all', 'All'], ['none', 'Not marked'], ['P', 'Present'], ['A', 'Absent']].map((f) => '<button class="chip ' + (ui.filter === f[0] ? 'on' : '') + '" data-filter="' + f[0] + '">' + f[1] + '</button>').join('');
     const q = ui.q.trim().toLowerCase();
-    let list = visible().filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || (m.phone || '').replace(/\s/g, '').includes(q.replace(/\s/g, '')));
+    let list = onDate(ui.date).filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || (m.phone || '').replace(/\s/g, '').includes(q.replace(/\s/g, '')));
     list = list.filter((m) => { const v = markOf(ses(), m.id); return ui.filter === 'all' || (ui.filter === 'none' ? !v : v === ui.filter); });
     list.sort((a, b) => a.name.localeCompare(b.name));
     let h = list.map((m) => {
@@ -225,7 +248,7 @@
       return '<div class="mem ' + v + '"><div class="grow"><div class="nm">' + esc(m.name) + (isCombined() ? '<span class="badge">' + esc(m.branch) + '</span>' : '') + '</div><small>' + esc(m.id) + ' · ' + esc(m.age) + '</small></div>' +
         '<div class="pa"><button class="bp ' + (v === 'P' ? 'on' : '') + '" data-mark="P" data-id="' + esc(m.id) + '">Present</button><button class="ba ' + (v === 'A' ? 'on' : '') + '" data-mark="A" data-id="' + esc(m.id) + '">Absent</button></div></div>';
     }).join('');
-    if (!list.length) h = visible().length ? '<div class="empty">No one found.</div>' : '<div class="empty">No members yet.<br>Go to <b>Members</b> to add people, or <b>More</b> to load your member list file.</div>';
+    if (!list.length) h = onDate(ui.date).length ? '<div class="empty">No one found.</div>' : '<div class="empty">No members yet.</div>';
     const vis = S.visitors.filter((v) => v.date + '|' + (v.g || MAIN) === ses() && (!q || v.name.toLowerCase().includes(q)));
     if (vis.length && (ui.filter === 'all' || ui.filter === 'P')) h += vis.map((v) => '<div class="mem P"><div class="grow"><div class="nm">' + esc(v.name) + '<span class="badge">Visitor · ' + esc(v.home) + '</span></div><small>Visitor</small></div><button class="chip" data-act="del-visitor" data-id="' + esc(v.id) + '">Remove</button></div>').join('');
     $('#list').innerHTML = h;
@@ -233,15 +256,18 @@
 
   /* ---------- members ---------- */
   function vMembers() {
-    $('#view').innerHTML = '<div class="row"><div class="grow"><input id="mq" type="search" placeholder="Search members" value="' + esc(ui.mq) + '" autocomplete="off"></div><button class="btn sm" data-act="add-member">+ Add</button></div><p class="muted" id="mcount"></p><div class="list" id="mlist"></div>';
+    $('#view').innerHTML = '<div class="row"><div class="grow"><input id="mq" type="search" placeholder="Search members" value="' + esc(ui.mq) + '" autocomplete="off"></div><button class="btn sm" data-act="add-member">+ Add</button></div><div class="chips" id="mchips" style="margin:8px 0 0"></div><p class="muted" id="mcount"></p><div class="list" id="mlist"></div>';
     fillMembers();
   }
   function fillMembers() {
-    const q = ui.mq.trim().toLowerCase(), all = visible();
+    const q = ui.mq.trim().toLowerCase(), act = visible(), lft = mine().filter((m) => m.left);
+    if (!lft.length) ui.ml = false;
+    const all = ui.ml ? lft : act;
+    $('#mchips').innerHTML = lft.length ? [[0, 'Active (' + act.length + ')'], [1, 'Left (' + lft.length + ')']].map((c) => '<button class="chip ' + ((ui.ml ? 1 : 0) === c[0] ? 'on' : '') + '" data-ml="' + c[0] + '">' + c[1] + '</button>').join('') : '';
     const list = all.filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || (m.phone || '').replace(/\s/g, '').includes(q.replace(/\s/g, ''))).sort((a, b) => a.name.localeCompare(b.name));
     $('#mcount').textContent = list.length + ' of ' + all.length + ' members';
-    $('#mlist').innerHTML = list.length ? list.map((m) => '<div class="mem" data-act="edit-member" data-id="' + esc(m.id) + '" style="cursor:pointer"><div class="grow"><div class="nm">' + esc(m.name) + '</div><small>' + esc(m.id) + ' · ' + esc(m.age) + ' · ' + esc(m.branch) + (m.phone ? ' · ' + esc(m.phone) : '') + '</small></div><span style="color:#aaa">›</span></div>').join('')
-      : '<div class="empty">' + (all.length ? 'No one found.' : 'No members yet.<br>Tap <b>+ Add</b>, or load your member list in <b>More</b>.') + '</div>';
+    $('#mlist').innerHTML = list.length ? list.map((m) => '<div class="mem" data-act="edit-member" data-id="' + esc(m.id) + '" style="cursor:pointer"><div class="grow"><div class="nm">' + esc(m.name) + '</div><small>' + esc(m.id) + ' · ' + esc(m.age) + ' · ' + esc(m.branch) + (m.left ? ' · left ' + shortDate(m.left) : '') + (m.phone ? ' · ' + esc(m.phone) : '') + '</small></div><span style="color:#aaa">›</span></div>').join('')
+      : '<div class="empty">' + (all.length ? 'No one found.' : 'No members yet.') + '</div>';
   }
   function memberForm(m) {
     const edit = !!m; m = m || { name: '', gender: 'Female', dob: '', age: 'Adult', branch: isCombined() ? 'Durban' : myBranch(), phone: '' };
@@ -254,6 +280,7 @@
       '<label>Home branch</label><select name="branch" ' + (isCombined() || edit && false ? '' : 'disabled') + '>' + BRANCHES.map((b) => '<option' + (m.branch === b ? ' selected' : '') + '>' + b + '</option>').join('') + '</select>' +
       '<label>Contact number</label><input name="phone" inputmode="tel" value="' + esc(m.phone) + '">' +
       '<div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn">Save</button></div>' +
+      (edit ? (m.left ? '<p class="muted" style="margin:14px 0 0">Left the church on <b>' + longDate(m.left) + '</b></p><button type="button" class="btn dark" style="margin-top:8px" data-act="member-back" data-id="' + esc(m.id) + '">Back in the church</button>' : '<button type="button" class="btn dark" style="margin-top:14px" data-act="member-left" data-id="' + esc(m.id) + '">Left the church</button>') : '') +
       (edit ? '<button type="button" class="btn danger" style="margin-top:10px" data-act="del-member" data-id="' + esc(m.id) + '">Delete member</button>' : '') + '</form></div>';
   }
 
@@ -282,19 +309,44 @@
       '<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Other files</summary><div class="row wrap" style="margin-top:8px"><button class="btn line sm grow" data-act="send-this">This gathering (CSV)</button><button class="btn line sm grow" data-act="send-all">Everything (CSV)</button><button class="btn line sm grow" data-act="send-members">Member list (CSV)</button></div></details></div>' +
       '<h3>Member list</h3><div class="card"><label class="btn dark" style="display:block;text-align:center">Load member list file<input type="file" accept=".csv,text/csv" id="impfile" hidden></label></div>' +
       '<h3>Backup</h3><div class="card"><div class="row"><button class="btn line sm grow" data-act="backup">Save backup</button><label class="btn line sm grow" style="text-align:center">Restore<input type="file" accept=".json" id="resfile" hidden></label></div></div>' +
-      '<h3>This phone</h3><div class="card"><p class="muted" style="margin:0">Signed in as <b>' + esc(S.setup.name) + '</b> · ' + esc(S.setup.branch) + '</p><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="change-pin">Change PIN</button><button class="btn line sm grow" data-act="lock">Lock</button></div></div>' +
-      '<h3>Clear records</h3><div class="card"><button class="btn danger" data-act="clear-att">Clear attendance records</button><button class="btn danger" style="margin-top:8px" data-act="clear-mem">Delete all members</button><button class="btn danger" style="margin-top:8px" data-act="wipe">Delete everything</button></div>';
+      '<h3>This phone</h3><div class="card"><p class="muted" style="margin:0">Signed in as <b>' + esc(S.setup.name) + '</b> · ' + esc(S.setup.branch) + '</p><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="change-pin">Change PIN</button><button class="btn line sm grow" data-act="lock">Sign out</button></div></div>' +
+      (S.accounts.some((a) => a.branch === ADMIN) ? '<h3>Administrator tools</h3><div class="card"><button class="btn danger" data-act="clear-att">Clear attendance records</button><button class="btn danger" style="margin-top:8px" data-act="clear-mem">Delete all members</button><button class="btn danger" style="margin-top:8px" data-act="wipe">Delete everything</button></div>' : '') +
+      '<h3>My account</h3><div class="card"><button class="btn danger" data-act="del-mine">Delete my account</button></div>';
   }
 
+  function deleteAccount(i) {
+    const a = S.accounts[i], last = S.accounts.length === 1;
+    if (last) { if (!confirm('This is the only account on this phone. Deleting it also deletes all members and attendance records on this phone. Continue?')) return false; S = blank(); }
+    else S.accounts.splice(i, 1);
+    if (last || S.setup === a) { S.setup = null; session.ok = false; }
+    session.wel = 'start'; save(); render(); return true;
+  }
+  function delAcctForm() {
+    $('#modal').hidden = false;
+    $('#modal').innerHTML = '<div class="sheet"><h2>Delete my account</h2><form id="delAcctForm"><label>Your PIN</label><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="err3"></div><div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn danger">Delete account</button></div></form></div>';
+  }
   /* ---------- modals ---------- */
   function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
   function visitorForm() {
     $('#modal').hidden = false;
     $('#modal').innerHTML = '<div class="sheet"><h2>Visitor from another branch</h2><p class="muted" style="margin:0">Added as present for ' + esc(ui.g) + ', ' + shortDate(ui.date) + '.</p><form id="visForm"><label>Full name</label><input name="name" required><label>Home branch</label><select name="home">' + BRANCHES.map((b) => '<option>' + b + '</option>').join('') + '<option>Other church</option></select><div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn">Add</button></div></form></div>';
   }
+  function toolForm(what) {
+    $('#modal').hidden = false;
+    $('#modal').innerHTML = '<div class="sheet"><h2>Administrator PIN</h2><form id="toolForm" data-do="' + what + '"><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" maxlength="6" placeholder="PIN" required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="err4"></div><div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn danger">Continue</button></div></form></div>';
+  }
+  function doTool(what) {
+    if (what === 'clear-att') { if (confirm('Delete all attendance records and visitors on this phone? Members stay.')) { S.marks = {}; S.visitors = []; S.lastMark = 0; S.lastExport = 0; save(); render(); toast('Attendance records cleared'); } }
+    else if (what === 'clear-mem') { if (confirm('Delete ALL members on this phone, with their attendance records?')) { S.members = []; S.marks = {}; S.visitors = []; S.lastMark = 0; save(); render(); toast('All members deleted'); } }
+    else if (what === 'wipe') { if (confirm('Delete everything on this phone (members and attendance)? Accounts stay.')) { const a = S.accounts, s = S.setup, b = S.branches; S = blank(); S.accounts = a; S.setup = s; S.branches = b; save(); render(); toast('All records deleted'); } }
+  }
+  function branchForm() {
+    $('#modal').hidden = false;
+    $('#modal').innerHTML = '<div class="sheet"><h2>Add branch</h2><form id="branchForm"><label>Branch name</label><input name="name" autocomplete="off" required><div class="err" id="err5"></div><div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn">Add</button></div></form></div>';
+  }
   function pinForm() {
     $('#modal').hidden = false;
-    $('#modal').innerHTML = '<div class="sheet"><h2>Change PIN</h2><form id="pinForm"><label>New 6-digit PIN</label><input class="pin" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><label>Confirm PIN</label><input class="pin" name="pin2" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><div class="err" id="err2"></div><div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn">Save</button></div></form></div>';
+    $('#modal').innerHTML = '<div class="sheet"><h2>Change PIN</h2><form id="pinForm"><label>New 6-digit PIN</label><div class="pw"><input class="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div><label>Confirm PIN</label><div class="pw"><input class="pin" type="password" name="pin2" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><button type="button" class="eye" data-act="eye">Show</button></div><div class="err" id="err2"></div><div class="row" style="margin-top:16px"><button type="button" class="btn line" data-act="close-modal">Cancel</button><button class="btn">Save</button></div></form></div>';
   }
 
   /* ================= ADMINISTRATOR (church office) ================= */
@@ -321,14 +373,16 @@
     _ix = { st, vis, dates: list, brDates, brLast, gathers }; return _ix;
   }
   const keysFor = (g) => ix().dates.filter((k) => k.endsWith('|' + g));
-  const amem = () => Object.values(S.admin.mem);
+  const amemAll = () => Object.values(S.admin.mem);
+  const amem = () => amemAll().filter((m) => !m.left);
   function lastPresent(id) { const I = ix(), ks = keysFor(MAIN); for (let i = ks.length - 1; i >= 0; i--) if ((I.st[ks[i]] || {})[id] === 'P') return ks[i].split('|')[0]; return ''; }
   function notSeen(m) {
+    if (m.left) return false;
     const I = ix(), d3 = (I.brDates[m.branch] || []).slice(-3); if (d3.length < 3) return false;
     return !d3.some((d) => (I.st[d] || {})[m.id] === 'P');
   }
   function dayData(date) {
-    const I = ix(), mem = amem();
+    const I = ix(), mem = amemAll().filter((m) => !m.left || m.left >= date.split('|')[0]);
     const rows = BRANCHES.map((b) => {
       const ms = mem.filter((m) => m.branch === b); let p = 0, a = 0;
       ms.forEach((m) => { const v = (I.st[date] || {})[m.id]; if (v === 'P') p++; else if (v === 'A') a++; });
@@ -374,22 +428,24 @@
         const key = [d, gg, rb, id === 'VISITOR' ? 'V:' + name.toLowerCase() + '|' + home : id].join('|');
         if (A.att[key]) upd++; else add++;
         A.att[key] = { d, g: gg, rb, id, name, home, age: g(c.ag), st: g(c.st), type: g(c.ty), by: g(c.by) };
-        if (id !== 'VISITOR' && !A.mem[id] && BRANCHES.indexOf(home) >= 0) A.mem[id] = { id, name, gender: '', dob: '', age: g(c.ag), branch: home, phone: '' };
+        const hb = BRANCHES.find((b) => b.toLowerCase() === home.toLowerCase());
+        if (id !== 'VISITOR' && !A.mem[id] && hb) A.mem[id] = { id, name, gender: '', dob: '', age: g(c.ag), branch: hb, phone: '' };
       });
       return { msg: fname + ': ' + add + ' attendance records new, ' + upd + ' updated' + (bad ? ', ' + bad + ' skipped' : ''), log: { name: fname, kind: 'Attendance', branch: rb0, add, upd, bad } };
     }
     if (col('memberid') >= 0 && col('fullname') >= 0 && col('homebranch') >= 0) {
-      const c = { id: col('memberid'), nm: col('fullname'), g: col('gender'), dob: col('dateofbirth'), ag: col('agegroup'), hb: col('homebranch'), ph: col('contact') };
-      let add = 0, upd = 0, bad = 0, gone = 0; const seen = {};
+      const c = { lf: col('leftdate'), id: col('memberid'), nm: col('fullname'), g: col('gender'), dob: col('dateofbirth'), ag: col('agegroup'), hb: col('homebranch'), ph: col('contact') };
+      let add = 0, upd = 0, bad = 0, gone = 0, clash = 0; const seen = {};
       rows.slice(1).forEach((x) => {
         const g = (i) => (i >= 0 && x[i] != null ? x[i].trim() : '');
         const id = g(c.id), name = g(c.nm), br = BRANCHES.find((b) => b.toLowerCase() === g(c.hb).toLowerCase());
         if (!id || !name || !br) { bad++; return; }
+        if (A.mem[id] && A.mem[id].branch !== br) { bad++; clash++; return; }
         seen[id] = 1; if (A.mem[id]) upd++; else add++;
-        A.mem[id] = { id, name, gender: g(c.g), dob: g(c.dob), age: AGE_GROUPS.find((a) => a.toLowerCase() === g(c.ag).toLowerCase()) || g(c.ag) || 'Adult', branch: br, phone: g(c.ph) };
+        A.mem[id] = { id, name, gender: g(c.g), dob: g(c.dob), age: AGE_GROUPS.find((a) => a.toLowerCase() === g(c.ag).toLowerCase()) || g(c.ag) || 'Adult', branch: br, phone: g(c.ph), left: /^\d{4}-\d{2}-\d{2}$/.test(g(c.lf)) ? g(c.lf) : (c.lf >= 0 ? '' : ((A.mem[id] || {}).left || '')) };
       });
       if (ctx && ctx.replaceBranch) Object.keys(A.mem).forEach((id) => { if (A.mem[id].branch === ctx.replaceBranch && !seen[id]) { delete A.mem[id]; gone++; } });
-      return { msg: fname + ': ' + add + ' members new, ' + upd + ' updated' + (gone ? ', ' + gone + ' removed' : '') + (bad ? ', ' + bad + ' skipped' : ''), log: { name: fname, kind: 'Members', branch: (ctx && ctx.replaceBranch) || '', add, upd, bad } };
+      return { msg: fname + ': ' + add + ' members new, ' + upd + ' updated' + (gone ? ', ' + gone + ' removed' : '') + (bad ? ', ' + bad + ' skipped' : '') + (clash ? ' (' + clash + ' with an ID already used by another branch)' : ''), log: { name: fname, kind: 'Members', branch: (ctx && ctx.replaceBranch) || '', add, upd, bad } };
     }
     return { msg: fname + ': not a Charis attendance or member file' };
   }
@@ -402,7 +458,9 @@
           const ents = await unzipAll(buf), man = ents.find((x) => /manifest\.json$/i.test(x.name));
           let m = {}; try { m = JSON.parse(man.text); } catch (e) {}
           if (!m.app || m.app !== 'charis-attendance') { msg.push(f.name + ': not a Charis weekly file'); continue; }
-          const ctx = { replaceBranch: m.membersComplete && BRANCHES.indexOf(m.branch) >= 0 ? m.branch : null };
+          let bn = m.branch;
+          if (bn) { const had = BRANCHES.some((b) => b.toLowerCase() === bn.toLowerCase()), c = addBranch(bn); if (c) { bn = c; if (!had) msg.push('Branch added: ' + c); } }
+          const ctx = { replaceBranch: m.membersComplete && BRANCHES.indexOf(bn) >= 0 ? bn : null };
           const order = ents.filter((x) => /members\.csv$/i.test(x.name)).concat(ents.filter((x) => /attendance\.csv$/i.test(x.name)));
           let a = 0, u = 0, bad = 0, mem = 0;
           order.forEach((x) => { const r = procCSV(x.text, f.name + ' › ' + x.name, ctx); msg.push(r.msg); if (r.log) { if (r.log.kind === 'Attendance') { a += r.log.add; u += r.log.upd; bad += r.log.bad; } else mem += r.log.add + r.log.upd; } });
@@ -423,14 +481,14 @@
   function renderAdmin() {
     if (ATABS.every((t) => t[0] !== ui.tab)) ui.tab = 'a-over';
     $('#app').innerHTML =
-      '<div class="hdr"><b>Charis Administrator</b><span class="grow"></span><button data-act="lock">🔒 Lock</button></div>' +
+      '<div class="hdr"><b>Charis Administrator</b><span class="grow"></span><button data-act="lock">Sign out</button></div>' +
       '<div class="sub"><span>Church office · all branches</span><span>' + esc(S.setup.name) + '</span></div>' +
       '<main id="view"></main><nav>' + ATABS.map((t) => '<button class="' + (t[0] === ui.tab ? 'on' : '') + '" data-tab="' + t[0] + '"><i>' + t[1] + '</i>' + t[2] + '</button>').join('') + '</nav>';
     ({ 'a-over': aOver, 'a-mem': aMem, 'a-imp': aImp, 'a-rep': aRep, 'a-more': aMore })[ui.tab]();
   }
   function aOver() {
     const I = ix(), mem = amem();
-    if (!mem.length && !I.dates.length) { $('#view').innerHTML = '<div class="card empty">Nothing here yet.<br>Open <b>Import</b> and load the attendance and member files you received from the branches.</div>'; return; }
+    if (!mem.length && !I.dates.length) { $('#view').innerHTML = '<div class="card empty">Nothing imported yet.</div>'; return; }
     const gs = I.gathers.length ? I.gathers : [MAIN];
     const g = gs.indexOf(ui.ag) >= 0 ? ui.ag : gs[0], ks = keysFor(g);
     const key = ks.indexOf(ui.adate) >= 0 ? ui.adate : (ks[ks.length - 1] || '');
@@ -445,10 +503,10 @@
     h += '<h3>Age groups</h3><table class="tbl"><tr><th>Group</th>' + BRANCHES.map((b) => '<th>' + b + '</th>').join('') + '<th>Total</th></tr>' +
       AGE_GROUPS.map((x) => '<tr><td>' + x + '</td>' + BRANCHES.map((b) => '<td>' + mem.filter((m) => m.branch === b && m.age === x).length + '</td>').join('') + '<td><b>' + mem.filter((m) => m.age === x).length + '</b></td></tr>').join('') + '</table>';
     const last8 = ks.slice(-8).reverse();
-    h += '<h3>Recent: ' + esc(g) + ' (present)</h3>' + (last8.length ? '<table class="tbl"><tr><th>Date</th><th>Dbn</th><th>Mol</th><th>Mbu</th><th>Vis.</th><th>Total</th></tr>' + last8.map((k) => { const x = dayData(k), tt = x.rows.reduce((a, r) => a + r.p, 0); return '<tr><td>' + shortDate(k) + '</td>' + x.rows.map((r) => '<td>' + (r.has ? r.p : '-') + '</td>').join('') + '<td>' + x.vis + '</td><td><b>' + (tt + x.vis) + '</b></td></tr>'; }).join('') + '</table>' : '<div class="card empty">No attendance files imported yet.</div>');
+    h += '<h3>Recent: ' + esc(g) + ' (present)</h3>' + (last8.length ? '<table class="tbl"><tr><th>Date</th>' + BRANCHES.map((b) => '<th>' + esc(b.slice(0, 3)) + '</th>').join('') + '<th>Vis.</th><th>Total</th></tr>' + last8.map((k) => { const x = dayData(k), tt = x.rows.reduce((a, r) => a + r.p, 0); return '<tr><td>' + shortDate(k) + '</td>' + x.rows.map((r) => '<td>' + (r.has ? r.p : '-') + '</td>').join('') + '<td>' + x.vis + '</td><td><b>' + (tt + x.vis) + '</b></td></tr>'; }).join('') + '</table>' : '<div class="card empty">No attendance files imported yet.</div>');
     h += '<h3>Files received</h3><div class="card">' + BRANCHES.map((b) => { const d = I.brLast[b]; return '<div class="row" style="margin:4px 0"><span class="grow">' + b + '</span>' + (d ? '<span class="muted">latest records ' + shortDate(d) + '</span>' : '<span class="badge" style="background:var(--absent-t);color:var(--absent)">no attendance yet</span>') + '</div>'; }).join('') + '</div>';
     const ns = mem.filter(notSeen).length;
-    if (ns) h += '<div class="banner" style="margin-top:12px">👀 <b>' + ns + '</b> members have not been at their branch’s last 3 ' + esc(MAIN) + 's. See <b>Members</b> › Not seen lately.</div>';
+    if (ns) h += '<button class="btn line" style="margin-top:12px" data-act="go-ns">' + ns + ' not seen lately</button>';
     $('#view').innerHTML = h;
   }
   function aMem() {
@@ -457,15 +515,21 @@
   }
   function fillAMem() {
     const f = ui.af || 'all', q = (ui.amq || '').trim().toLowerCase();
-    $('#achips').innerHTML = [['all', 'All'], ['ns', 'Not seen lately']].concat(BRANCHES.map((b) => [b, b])).map((c) => '<button class="chip ' + (f === c[0] ? 'on' : '') + '" data-af="' + c[0] + '">' + c[1] + '</button>').join('');
-    let list = amem().filter((m) => (f === 'all' || (f === 'ns' ? notSeen(m) : m.branch === f)) && (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || (m.phone || '').replace(/\s/g, '').includes(q.replace(/\s/g, ''))));
+    $('#achips').innerHTML = [['all', 'All'], ['ns', 'Not seen lately']].concat(BRANCHES.map((b) => [b, b]), amemAll().some((m) => m.left) ? [['left', 'Left']] : []).map((c) => '<button class="chip ' + (f === c[0] ? 'on' : '') + '" data-af="' + c[0] + '">' + c[1] + '</button>').join('');
+    let list = (f === 'left' ? amemAll().filter((m) => m.left) : amem()).filter((m) => (f === 'all' || f === 'left' || (f === 'ns' ? notSeen(m) : m.branch === f)) && (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || (m.phone || '').replace(/\s/g, '').includes(q.replace(/\s/g, ''))));
     list.sort((a, b) => a.name.localeCompare(b.name));
     $('#amcount').textContent = list.length + ' of ' + amem().length + ' members';
-    $('#amlist').innerHTML = list.length ? list.slice(0, 300).map((m) => { const lp = lastPresent(m.id); return '<div class="mem"><div class="grow"><div class="nm">' + esc(m.name) + '<span class="badge">' + esc(m.branch) + '</span></div><small>' + esc(m.id) + ' · ' + esc(m.age) + ' · last present: ' + (lp ? shortDate(lp) : 'not recorded') + '</small></div></div>'; }).join('') + (list.length > 300 ? '<div class="empty">Showing the first 300. Use search to narrow down.</div>' : '') : '<div class="empty">No members here yet.</div>';
+    $('#amlist').innerHTML = list.length ? list.slice(0, 300).map((m) => { const lp = lastPresent(m.id); return '<div class="mem"><div class="grow"><div class="nm">' + esc(m.name) + '<span class="badge">' + esc(m.branch) + '</span></div><small>' + esc(m.id) + ' · ' + esc(m.age) + (m.left ? ' · left ' + shortDate(m.left) : ' · last present: ' + (lp ? shortDate(lp) : 'not recorded')) + '</small></div></div>'; }).join('') + (list.length > 300 ? '<div class="empty">Showing the first 300. Use search to narrow down.</div>' : '') : '<div class="empty">No members here yet.</div>';
   }
   function aImp() {
     const fl = S.admin.files;
     $('#view').innerHTML = '<div class="card"><b>Load files from the branches</b><div style="height:10px"></div><label class="btn" style="display:block;text-align:center">Choose files<input type="file" id="admfiles" accept=".zip,.csv,application/zip,text/csv" multiple hidden></label><div id="importlog" class="muted" style="margin-top:10px"></div></div>' +
+      (function () {
+        const by = {}; Object.values(S.admin.att).forEach((r) => { const k = (r.by || 'Unknown') + '|' + r.rb; const o = (by[k] = by[k] || { name: r.by || 'Unknown', br: r.rb, last: '', n: {} }); if (r.d > o.last) o.last = r.d; o.n[r.d + r.g] = 1; });
+        const list = Object.values(by).sort((a, b) => b.last.localeCompare(a.last)); if (!list.length) return '';
+        const cut = ymd(new Date(Date.now() - 30 * 86400000));
+        return '<h3>People recording attendance</h3><div class="list">' + list.map((o) => '<div class="mem"><div class="grow"><div class="nm">' + esc(o.name) + '<span class="badge">' + esc(o.br) + '</span></div><small>Last recorded ' + shortDate(o.last) + ' · ' + Object.keys(o.n).length + ' gatherings</small></div>' + (o.last < cut ? '<span class="badge" style="background:#f4ecd5;color:#7d6620">No activity for 30+ days</span>' : '<span class="badge" style="background:var(--present-t);color:var(--present)">Active</span>') + '</div>').join('') + '</div>';
+      })() +
       '<h3>Imported so far</h3>' + (fl.length ? '<div class="list">' + fl.slice(0, 15).map((f) => '<div class="mem"><div class="grow"><div class="nm" style="font-size:13px;word-break:break-all">' + esc(f.name) + '</div><small>' + f.kind + (f.branch ? ' · ' + esc(f.branch) : '') + (f.note ? ' · ' + esc(f.note) : '') + ' · ' + f.add + ' new, ' + f.upd + ' updated' + (f.bad ? ', ' + f.bad + ' skipped' : '') + ' · ' + new Date(f.ts).toLocaleDateString('en-ZA') + '</small></div></div>').join('') + '</div>' : '<div class="card empty">No files yet.</div>');
   }
   function aRep() {
@@ -473,20 +537,23 @@
     ui.amonth = ui.amonth || last.slice(0, 7);
     $('#view').innerHTML = '<div class="card"><b>Monthly update for the pastors</b>' +
       '<label>Month</label><input type="month" id="amonth" value="' + ui.amonth + '">' +
-      '<label class="row" style="margin-top:14px;font-size:14px;color:#333;font-weight:500"><input type="checkbox" id="incphone" style="width:auto"> Include contact numbers (leave off unless a pastor needs them)</label>' +
+      '<label class="row" style="margin-top:14px;font-size:14px;color:#333;font-weight:500"><input type="checkbox" id="incphone" style="width:auto"> Include phone numbers</label>' +
       '<button class="btn" style="margin-top:14px" data-act="a-report">Create Excel workbook</button><button class="btn line" style="margin-top:8px" data-act="a-csv">All attendance for the month (CSV)</button></div>' +
       '';
   }
+  const A_count = (b) => amemAll().filter((m) => m.branch === b).length;
   function aMore() {
     $('#view').innerHTML = '<div class="card"><b>Backup</b><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="backup">Save backup</button><label class="btn line sm grow" style="text-align:center">Restore<input type="file" accept=".json" id="resfile" hidden></label></div></div>' +
-      '<h3>This phone</h3><div class="card"><p class="muted" style="margin:0">Signed in as <b>' + esc(S.setup.name) + '</b> · Administrator</p><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="change-pin">Change PIN</button><button class="btn line sm grow" data-act="lock">Lock</button></div></div>' +
+      '<h3>Branches</h3><div class="list">' + S.branches.map((b) => '<div class="mem"><div class="grow"><div class="nm">' + esc(b.name) + '</div><small>' + esc(b.prefix) + ' · ' + A_count(b.name) + ' members imported</small></div><button class="chip" data-act="del-branch" data-b="' + esc(b.name) + '">Remove</button></div>').join('') + '</div><button class="btn line" style="margin-top:8px" data-act="add-branch">+ Add branch</button>' +
+      '<h3>This phone</h3><div class="card"><p class="muted" style="margin:0">Signed in as <b>' + esc(S.setup.name) + '</b> · Administrator</p><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="change-pin">Change PIN</button><button class="btn line sm grow" data-act="lock">Sign out</button></div></div>' +
+      '<h3>Accounts on this phone</h3><div class="list">' + S.accounts.map((a, i) => '<div class="mem"><div class="grow"><div class="nm">' + esc(a.name) + '</div><small>' + esc(a.branch) + (S.setup === a ? ' · signed in' : '') + '</small></div><button class="chip" data-act="del-acc" data-i="' + i + '">Delete</button></div>').join('') + '</div>' +
       '<h3>Clear records</h3><div class="card"><button class="btn danger" data-act="a-clear">Clear all imported branch data</button><button class="btn danger" style="margin-top:8px" data-act="wipe-admin">Delete everything</button></div>';
   }
 
   /* ---- monthly workbook ---- */
   const monthName = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
   function buildWorkbook(month, phones) {
-    const I = ix(), mem = amem(), keys = I.dates.filter((k) => k.startsWith(month)), H = (v) => ({ v, s: 1 }), B = (v) => ({ v, s: 2 });
+    const I = ix(), allm = amemAll(), mem = allm.filter((m) => !m.left || m.left > month + '-31'), keys = I.dates.filter((k) => k.startsWith(month)), H = (v) => ({ v, s: 1 }), B = (v) => ({ v, s: 2 });
     const S1 = [[{ v: 'Charis Missionary Church KwaZulu Natal', s: 3 }], [{ v: 'Monthly update: ' + monthName(month), s: 3 }], ['Prepared on ' + today() + ' from the branches’ attendance files'], []];
     S1.push([B('Members')], [H('Branch'), H('Registered'), H('Sunday School'), H('Youth'), H('Adult')]);
     BRANCHES.forEach((b) => { const ms = mem.filter((m) => m.branch === b); S1.push([b, ms.length].concat(AGE_GROUPS.map((x) => ms.filter((m) => m.age === x).length))); });
@@ -504,19 +571,36 @@
     if (!gs.length) S1.push(['No attendance was imported for this month.'], []);
     S1.push([B('Data received (latest records per branch)')]); BRANCHES.forEach((b) => { S1.push([b, I.brLast[b] || 'no attendance imported']); });
     const att = [[H('Date'), H('Gathering'), H('Home branch'), H('Member ID'), H('Full name'), H('Age group'), H('Status'), H('Type')]];
-    const sorted = mem.slice().sort((a, b) => a.branch.localeCompare(b.branch) || a.name.localeCompare(b.name));
+    const sorted = allm.filter((m) => !m.left || m.left >= month + '-01').sort((a, b) => a.branch.localeCompare(b.branch) || a.name.localeCompare(b.name));
     keys.forEach((k) => {
       const d = k.split('|')[0], g = k.split('|')[1];
-      sorted.forEach((m) => { const v = (I.st[k] || {})[m.id]; if (v === undefined) return; att.push([d, g, m.branch, m.id, m.name, m.age, v === 'P' ? 'Present' : v === 'A' ? 'Absent' : 'Not marked', 'Member']); });
+      sorted.forEach((m) => { const v = (I.st[k] || {})[m.id]; if (v === undefined || (m.left && m.left < d)) return; att.push([d, g, m.branch, m.id, m.name, m.age, v === 'P' ? 'Present' : v === 'A' ? 'Absent' : 'Not marked', 'Member']); });
       Object.values(I.vis[k] || {}).forEach((v) => att.push([d, g, v.home, 'VISITOR', v.name, '', 'Present', 'Visitor']));
     });
     const mainK = keys.filter((k) => k.endsWith('|' + MAIN)), otherK = keys.filter((k) => !k.endsWith('|' + MAIN));
     const cnt = (ks, id) => ks.filter((k) => (I.st[k] || {})[id] === 'P').length;
-    const mh = [H('Member ID'), H('Full name'), H('Gender'), H('Age group'), H('Branch')].concat(phones ? [H('Contact')] : [], [H('Last present (' + MAIN + ')'), H(MAIN + 's this month'), H('Other gatherings this month')]);
-    const ms = [mh]; sorted.forEach((m) => ms.push([m.id, m.name, m.gender, m.age, m.branch].concat(phones ? [m.phone] : [], [lastPresent(m.id) || '', cnt(mainK, m.id), cnt(otherK, m.id)])));
+    const mh = [H('Member ID'), H('Full name'), H('Gender'), H('Age group'), H('Branch'), H('Left')].concat(phones ? [H('Contact')] : [], [H('Last present (' + MAIN + ')'), H(MAIN + 's this month'), H('Other gatherings this month')]);
+    const ms = [mh]; sorted.forEach((m) => ms.push([m.id, m.name, m.gender, m.age, m.branch, m.left || ''].concat(phones ? [m.phone] : [], [lastPresent(m.id) || '', cnt(mainK, m.id), cnt(otherK, m.id)])));
     const nsr = [[H('Member ID'), H('Full name'), H('Age group'), H('Branch')].concat(phones ? [H('Contact')] : [], [H('Last present (' + MAIN + ')')])];
     sorted.filter(notSeen).forEach((m) => nsr.push([m.id, m.name, m.age, m.branch].concat(phones ? [m.phone] : [], [lastPresent(m.id) || ''])));
-    return [{ name: 'Summary', rows: S1, widths: [42, 16, 16, 14, 14, 16] }, { name: 'Attendance', rows: att, widths: [12, 16, 14, 12, 30, 15, 12, 10] }, { name: 'Members', rows: ms, widths: [12, 30, 10, 15, 13, 16, 20, 18, 22] }, { name: 'Not seen lately', rows: nsr, widths: [12, 30, 15, 13, 16, 22] }];
+    const used = {}, sn = (n) => { let b = String(n).replace(/[\\\/?*\[\]:]/g, ' ').trim().slice(0, 28) || 'Sheet', x = b, i = 2; while (used[x.toLowerCase()]) x = b + ' ' + (i++); used[x.toLowerCase()] = 1; return x; };
+    const reg = (title, ms, brName) => {
+      const wide = !brName, dl = (k) => new Date(k.split('|')[0] + 'T12:00:00').toLocaleDateString('en-ZA', { day: '2-digit', month: 'short' }) + ' · ' + k.split('|')[1];
+      const rows = [[{ v: title, s: 3 }], [monthName(month) + ' · ' + ms.length + ' members'], []];
+      rows.push([H('Member ID'), H('Full name')].concat(wide ? [H('Branch')] : [], [H('Age group'), H('Left')], phones ? [H('Contact')] : [], keys.map((k) => H(dl(k))), [H('Present'), H('Absent'), H('Rate')]));
+      ms.forEach((m) => {
+        let p = 0, a = 0;
+        const cells = keys.map((k) => { const v = (I.st[k] || {})[m.id]; if (v === 'P') { p++; return 'P'; } if (v === 'A') { a++; return 'A'; } return v === '' ? '-' : ''; });
+        rows.push([m.id, m.name].concat(wide ? [m.branch] : [], [m.age, m.left || ''], phones ? [m.phone] : [], cells, [p, a, p + a ? Math.round(p * 100 / (p + a)) + '%' : '']));
+      });
+      rows.push([]);
+      const fx = 2 + (wide ? 1 : 0) + 2 + (phones ? 1 : 0), pad = (lab, arr) => { const r = []; for (let i = 0; i < fx; i++) r.push(i === 0 ? B(lab) : ''); return r.concat(arr); };
+      rows.push(pad('Members present', keys.map((k) => B(ms.filter((m) => (I.st[k] || {})[m.id] === 'P').length))));
+      rows.push(pad('Visitors', keys.map((k) => B(Object.values(I.vis[k] || {}).filter((v) => !brName || v.rb === brName).length))));
+      return { name: sn(wide ? 'Whole church' : brName), rows, widths: [12, 30].concat(wide ? [14] : [], [14, 12], phones ? [16] : [], keys.map(() => 22), [9, 9, 8]) };
+    };
+    const regs = [reg('Whole church', sorted, '')].concat(BRANCHES.map((b) => reg(b, sorted.filter((m) => m.branch === b), b)));
+    return [{ name: sn('Summary'), rows: S1, widths: [42, 16, 16, 14, 14, 16, 14, 14, 14, 14] }].concat(regs, [{ name: 'Attendance', rows: att, widths: [12, 16, 14, 12, 30, 15, 12, 10] }, { name: 'Members', rows: ms, widths: [12, 30, 10, 15, 13, 12, 16, 20, 18, 22] }, { name: 'Not seen lately', rows: nsr, widths: [12, 30, 15, 13, 16, 22] }]);
   }
 
   /* ---- minimal .xlsx writer (no libraries, works offline) ---- */
@@ -561,25 +645,28 @@
 
   /* ---------- events ---------- */
   document.addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-tab],[data-mark],[data-filter],[data-act],[data-af]'); if (!t) return;
+    const t = e.target.closest('[data-tab],[data-mark],[data-filter],[data-act],[data-af],[data-ml]'); if (!t) return;
+    if (t.dataset.ml !== undefined) { ui.ml = t.dataset.ml === '1'; fillMembers(); return; }
     if (t.dataset.af) { ui.af = t.dataset.af; fillAMem(); return; }
     if (t.dataset.tab) { ui.tab = t.dataset.tab; render(); window.scrollTo(0, 0); return; }
     if (t.dataset.mark) { const cur = markOf(ses(), t.dataset.id); setMark(ses(), t.dataset.id, cur === t.dataset.mark ? '' : t.dataset.mark); fillAtt(); return; }
     if (t.dataset.filter) { ui.filter = t.dataset.filter; fillAtt(); return; }
     const act = t.dataset.act, id = t.dataset.id;
     switch (act) {
-      case 'wel-setup': if (S.setup) { toast('This phone already has an account. Tap Sign in.'); break; } session.wel = 'setup'; renderWelcome(); break;
-      case 'wel-login': if (!S.setup) { toast('No account on this phone yet. Tap Create account.'); break; } session.wel = 'login'; renderWelcome(); break;
+      case 'wel-setup': session.wel = 'setup'; renderWelcome(); break;
+      case 'wel-login': if (!S.accounts.length) { toast('No account on this phone yet. Tap Create account.'); break; } session.wel = 'login'; renderWelcome(); break;
       case 'wel-back': session.wel = 'start'; renderWelcome(); break;
-      case 'forgot': if (confirm('If you forgot the PIN, this phone must be reset and its records deleted. Restore from your latest backup afterwards. Reset now?') && confirm('Delete all records on this phone?')) { S = blank(); save(); session.wel = 'start'; renderWelcome(); } break;
-      case 'lock': session.ok = false; session.wel = 'start'; render(); break;
+      case 'forgot': if (confirm('If you forgot a PIN, this phone must be reset: all accounts and records on it are deleted. Restore from your latest backup afterwards. Reset now?') && confirm('Delete all accounts and records on this phone?')) { S = blank(); save(); session.wel = 'start'; renderWelcome(); } break;
+      case 'lock': session.ok = false; S.setup = null; session.wel = 'start'; render(); break;
       case 'close-modal': closeModal(); break;
       case 'add-member': memberForm(null); break;
       case 'edit-member': memberForm(S.members.find((m) => m.id === id)); break;
+      case 'member-left': { const m = S.members.find((x) => x.id === id); if (m && confirm(m.name + ' has left the church?')) { m.left = today(); save(); closeModal(); fillMembers(); toast('Marked as left'); } break; }
+      case 'member-back': { const m = S.members.find((x) => x.id === id); if (m) { delete m.left; save(); closeModal(); fillMembers(); toast('Back in the church'); } break; }
       case 'del-member': { const m = S.members.find((x) => x.id === id); if (confirm('Delete ' + m.name + ' (' + m.id + ')? This cannot be undone.')) { S.members = S.members.filter((x) => x.id !== id); Object.keys(S.marks).forEach((d) => { delete S.marks[d][id]; }); save(); closeModal(); fillMembers(); toast('Member deleted'); } break; }
       case 'visitor': visitorForm(); break;
       case 'del-visitor': S.visitors = S.visitors.filter((v) => v.id !== id); save(); fillAtt(); break;
-      case 'rest-absent': { const c = counts(ses()); if (!c.n) { toast('Everyone is already marked'); break; } if (confirm('Mark the ' + c.n + ' people who are not yet marked as Absent?')) { visible().forEach((m) => { if (!markOf(ses(), m.id)) setMark(ses(), m.id, 'A'); }); fillAtt(); } break; }
+      case 'rest-absent': { const c = counts(ses()); if (!c.n) { toast('Everyone is already marked'); break; } if (confirm('Mark the ' + c.n + ' people who are not yet marked as Absent?')) { onDate(ui.date).forEach((m) => { if (!markOf(ses(), m.id)) setMark(ses(), m.id, 'A'); }); fillAtt(); } break; }
       case 'send-week': case 'save-week': {
         const from = ($('#wfrom') || {}).value, to = ($('#wto') || {}).value;
         if (!from || !to || from > to) { toast('Choose the dates (From must be before To)'); break; }
@@ -592,8 +679,8 @@
         if (ok) { S.lastExport = Date.now(); save(); vMore(); toast('Attendance file ready'); } break;
       }
       case 'send-all': { const d = serviceDates(); if (!d.length) { toast('No services recorded yet'); break; } if (await outFile('Charis_' + branchTag() + '_Attendance_ALL_' + today() + '.csv', toCSV(attendanceRows(d)), 'text/csv')) { S.lastExport = Date.now(); save(); vMore(); } break; }
-      case 'send-members': await outFile('Charis_' + branchTag() + '_Members_' + today() + '.csv', toCSV([['MemberID', 'FullName', 'Gender', 'DateOfBirth', 'AgeGroup', 'HomeBranch', 'Contact']].concat(visible().map((m) => [m.id, m.name, m.gender, m.dob, m.age, m.branch, m.phone]))), 'text/csv'); break;
-      case 'backup': await outFile('Charis_backup_' + today() + '.json', JSON.stringify(S), 'application/json', true); toast('Backup saved'); break;
+      case 'send-members': await outFile('Charis_' + branchTag() + '_Members_' + today() + '.csv', toCSV([['MemberID', 'FullName', 'Gender', 'DateOfBirth', 'AgeGroup', 'HomeBranch', 'Contact', 'LeftDate']].concat(mine().map((m) => [m.id, m.name, m.gender, m.dob, m.age, m.branch, m.phone, m.left || '']))), 'text/csv'); break;
+      case 'backup': await outFile('Charis_backup_' + today() + '.json', ser(), 'application/json', true); toast('Backup saved'); break;
       case 'change-pin': pinForm(); break;
       case 'a-report': {
         const m = ($('#amonth') || {}).value || ui.amonth; if (!m) { toast('Choose a month'); break; }
@@ -604,11 +691,18 @@
         Object.values(S.admin.att).filter((r) => r.d.startsWith(m)).sort((a, b) => a.d.localeCompare(b.d)).forEach((r) => rows.push([r.d, r.g || MAIN, r.rb, r.id, r.name, r.home, r.age, r.st, r.type, r.by]));
         await outFile('Charis_KZN_Attendance_' + m + '.csv', toCSV(rows), 'text/csv'); break;
       }
-      case 'wipe-admin': if (confirm('Delete everything on this phone, including all imported branch data? Your account stays.') && confirm('Are you sure?')) { const s = S.setup; S = blank(); S.setup = s; _ix = null; save(); render(); toast('Deleted'); } break;
+      case 'wipe-admin': if (confirm('Delete everything on this phone, including all imported branch data? Accounts stay.') && confirm('Are you sure?')) { const a = S.accounts, s = S.setup, b = S.branches; S = blank(); S.accounts = a; S.setup = s; S.branches = b; _ix = null; save(); render(); toast('Deleted'); } break;
       case 'a-clear': if (confirm('Clear all imported branch attendance and member data from this phone?')) { S.admin = { att: {}, mem: {}, files: [] }; _ix = null; save(); render(); toast('Cleared'); } break;
-      case 'clear-att': if (confirm('Delete all attendance records and visitors on this phone? Members stay.') && confirm('Are you sure?')) { S.marks = {}; S.visitors = []; S.lastMark = 0; S.lastExport = 0; save(); render(); toast('Attendance records cleared'); } break;
-      case 'clear-mem': if (confirm('Delete ALL members on this phone, with their attendance records?') && confirm('Are you sure?')) { S.members = []; S.marks = {}; S.visitors = []; S.lastMark = 0; save(); render(); toast('All members deleted'); } break;
-      case 'wipe': if (confirm('Delete everything on this phone (members and attendance)? Your account stays.') && confirm('Are you really sure?')) { const s = S.setup; S = blank(); S.setup = s; save(); render(); toast('All records deleted'); } break;
+      case 'del-mine': delAcctForm(); break;
+      case 'del-acc': { const i = parseInt(t.dataset.i, 10), a = S.accounts[i]; if (a && confirm('Delete the account ' + a.name + ' · ' + a.branch + '?')) deleteAccount(i); break; }
+      case 'clear-att': case 'clear-mem': case 'wipe': toolForm(act); break;
+      case 'eye': { const i = t.previousElementSibling, show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.textContent = show ? 'Hide' : 'Show'; break; }
+      case 'add-branch': branchForm(); break;
+      case 'go-ns': ui.tab = 'a-mem'; ui.af = 'ns'; render(); break;
+      case 'del-branch': {
+        const b = t.dataset.b; if (A_count(b)) { toast(b + ' still has imported members'); break; }
+        if (confirm('Remove the branch ' + b + '?')) { S.branches = S.branches.filter((x) => x.name !== b); save(); _ix = null; render(); toast('Branch removed'); } break;
+      }
     }
   });
   document.addEventListener('input', (e) => {
@@ -624,7 +718,7 @@
     else if (e.target.id === 'agath') { ui.ag = e.target.value; ui.adate = ''; aOver(); }
     else if (e.target.id === 'amonth') { ui.amonth = e.target.value; }
     else if (e.target.id === 'admfiles') importAdminFiles(Array.from(e.target.files));
-    else if (e.target.name === 'branch' && e.target.closest('#setupForm')) { const cw = $('#codewrap'); cw.hidden = !ACCESS_CODES[e.target.value]; }
+    else if (e.target.name === 'branch' && e.target.closest('#setupForm')) { const cw = $('#codewrap'); cw.hidden = !ACCESS_CODES[e.target.value]; $('#newbr').hidden = e.target.value !== '__new'; }
     else if (e.target.id === 'impfile') importMembers(e.target.files[0]);
     else if (e.target.id === 'resfile') restore(e.target.files[0]);
   });
@@ -634,12 +728,40 @@
       if (!/^\d{6}$/.test(v.pin)) { $('#err').textContent = 'The PIN must be 6 digits.'; return; }
       if (v.pin !== v.pin2) { $('#err').textContent = 'The PINs do not match.'; return; }
       if (ACCESS_CODES[v.branch] && (v.code || '').trim() !== ACCESS_CODES[v.branch]) { $('#err').textContent = 'The access code is not correct. Ask the church office.'; return; }
+      const nm = v.name.trim();
+      let bname = v.branch;
+      if (bname === '__new') {
+        const typed = (v.newbranch || '').replace(/\s+/g, ' ').trim();
+        if (!typed) { $('#err').textContent = 'Type the branch name.'; return; }
+        if ([COMBINED, ADMIN, 'Other church'].some((x) => x.toLowerCase() === typed.toLowerCase())) { $('#err').textContent = 'That name cannot be used for a branch.'; return; }
+        bname = BRANCHES.find((b) => b.toLowerCase() === typed.toLowerCase()) || typed.slice(0, 40);
+      }
+      if (S.accounts.length) {
+        let ok = false; for (const a of S.accounts) { if (a.pin === null || (await sha(a.salt + (v.auth || ''))) === a.pin) { ok = true; break; } }
+        if (!ok) { $('#err').textContent = 'That PIN does not match an account on this phone.'; return; }
+      }
+      if (S.accounts.some((a) => a.name.toLowerCase() === nm.toLowerCase() && a.branch === bname)) { $('#err').textContent = 'That account already exists on this phone. Use Sign in.'; return; }
       const salt = Math.random().toString(36).slice(2);
-      S.setup = { name: v.name.trim(), branch: v.branch, salt, pin: await sha(salt + v.pin) }; save(); session.ok = true; ui.tab = isAdmin() ? 'a-imp' : 'more'; render(); toast(isAdmin() ? 'Welcome. Load the branch files in Import.' : 'Welcome, ' + S.setup.name + '. Load your member list below.');
+      if (v.branch === '__new') addBranch(bname);
+      const acct = { name: nm, branch: bname, salt, pin: await sha(salt + v.pin) }; S.accounts.push(acct); S.setup = acct; save(); session.ok = true; ui.tab = isAdmin() ? 'a-imp' : 'more'; render(); toast('Welcome, ' + S.setup.name);
     } else if (f.id === 'loginForm') {
       if (Date.now() < session.lockUntil) { $('#err').textContent = 'Too many tries. Wait ' + Math.ceil((session.lockUntil - Date.now()) / 1000) + ' seconds.'; return; }
-      if (S.setup.pin === null || (await sha(S.setup.salt + v.pin)) === S.setup.pin) { session.ok = true; session.fails = 0; ui.tab = isAdmin() ? 'a-over' : 'attendance'; render(); }
+      const acc = S.accounts[parseInt(v.acct || '0', 10)] || S.accounts[0];
+      if (acc.pin === null || (await sha(acc.salt + v.pin)) === acc.pin) { S.setup = acc; session.ok = true; session.fails = 0; ui.tab = isAdmin() ? 'a-over' : 'attendance'; render(); }
       else { session.fails++; if (session.fails >= 3) { session.lockUntil = Date.now() + 30000; session.fails = 0; } $('#err').textContent = 'Wrong PIN.'; f.pin.value = ''; }
+    } else if (f.id === 'delAcctForm') {
+      const a = S.setup;
+      if (a.pin !== null && (await sha(a.salt + v.pin)) !== a.pin) { $('#err3').textContent = 'Wrong PIN.'; return; }
+      closeModal(); deleteAccount(S.accounts.indexOf(a));
+    } else if (f.id === 'toolForm') {
+      let ok = false; for (const a of S.accounts) { if (a.branch === ADMIN && (a.pin === null || (await sha(a.salt + v.pin)) === a.pin)) { ok = true; break; } }
+      if (!ok) { $('#err4').textContent = 'Wrong PIN.'; return; }
+      closeModal(); doTool(f.dataset.do);
+    } else if (f.id === 'branchForm') {
+      const nm = (v.name || '').replace(/\s+/g, ' ').trim();
+      if (BRANCHES.some((b) => b.toLowerCase() === nm.toLowerCase())) { $('#err5').textContent = 'That branch is already on the list.'; return; }
+      if (!addBranch(nm)) { $('#err5').textContent = 'That name cannot be used.'; return; }
+      save(); closeModal(); render(); toast('Branch added');
     } else if (f.id === 'pinForm') {
       if (!/^\d{6}$/.test(v.pin)) { $('#err2').textContent = 'The PIN must be 6 digits.'; return; }
       if (v.pin !== v.pin2) { $('#err2').textContent = 'The PINs do not match.'; return; }
@@ -665,7 +787,7 @@
       const rows = parseCSV(String(r.result)); if (rows.length < 2) return toast('That file has no members');
       const head = rows[0].map((h) => h.trim().toLowerCase().replace(/[\s_]/g, ''));
       const col = (n) => head.indexOf(n);
-      const ci = { id: col('memberid'), name: col('fullname'), g: col('gender'), dob: col('dateofbirth'), age: col('agegroup'), br: col('homebranch'), ph: col('contact') };
+      const ci = { left: col('leftdate'), id: col('memberid'), name: col('fullname'), g: col('gender'), dob: col('dateofbirth'), age: col('agegroup'), br: col('homebranch'), ph: col('contact') };
       if (ci.name < 0 || ci.br < 0) return toast('The file needs FullName and HomeBranch columns');
       let add = 0, upd = 0, skip = 0;
       rows.slice(1).forEach((x) => {
@@ -675,7 +797,9 @@
         if (!isCombined() && br !== myBranch()) { skip++; return; }
         const age = AGE_GROUPS.find((g) => g.toLowerCase() === get(ci.age).toLowerCase()) || ageGroupFor(get(ci.dob)) || 'Adult';
         const rec = { name, gender: get(ci.g) || 'Female', dob: get(ci.dob), age, branch: br, phone: get(ci.ph) };
+        const lf = get(ci.left); if (/^\d{4}-\d{2}-\d{2}$/.test(lf)) rec.left = lf;
         let id = get(ci.id), ex = id && S.members.find((m) => m.id === id);
+        if (ex && ci.left >= 0 && !rec.left) delete ex.left;
         if (ex) { Object.assign(ex, rec); upd++; } else { rec.id = id || nextId(br); S.members.push(rec); add++; }
       });
       save(); render(); toast(add + ' added, ' + upd + ' updated' + (skip ? ', ' + skip + ' skipped (other branch or incomplete)' : ''));
@@ -684,13 +808,13 @@
   }
   function restore(file) {
     if (!file) return; const r = new FileReader();
-    r.onload = () => { try { const d = JSON.parse(r.result); if (!d.members || !d.setup) throw 0; if (confirm('Replace everything on this phone with this backup?')) { S = d; save(); session.ok = false; render(); toast('Backup restored. Sign in with the PIN from that backup.'); } } catch (x) { toast('That is not a valid backup file'); } };
+    r.onload = () => { try { let d = JSON.parse(r.result); if (!d.members || !(d.accounts || d.setup)) throw 0; d = norm(d); if (confirm('Replace everything on this phone with this backup?')) { S = d; save(); session.ok = false; render(); toast('Backup restored. Sign in with the PIN from that backup.'); } } catch (x) { toast('That is not a valid backup file'); } };
     r.readAsText(file);
   }
 
   /* ---------- start ---------- */
   const params = new URLSearchParams(location.search);
-  if (params.get('demo') === '1' && !S.setup) { seedDemo(); session.ok = true; }
+  if (params.get('demo') === '1' && !S.accounts.length) { seedDemo(); session.ok = true; }
   if (params.get('tab')) ui.tab = params.get('tab');
   render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

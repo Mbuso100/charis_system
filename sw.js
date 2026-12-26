@@ -1,5 +1,5 @@
 /* Change VERSION whenever you upload new files, so phones pick up the update. */
-const VERSION = 'charis-attendance-v6';
+const VERSION = 'charis-attendance-v10';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'logo.png', 'leaders.jpg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

@@ -68,3 +68,5 @@ nav button i{font-style:normal;font-size:20px}nav button.on{color:var(--red);fon
 .wel .btn{margin-top:10px}.wel .foot{text-align:center;color:#888;font-size:11.5px;padding:12px 20px 22px}
 .pin{letter-spacing:8px;font-size:22px;text-align:center}
 .err{color:var(--absent);font-size:13px;min-height:18px;margin-top:6px}
+
+.pw{position:relative}.pw .pin{padding-right:78px}.eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--red);font:inherit;font-weight:700;font-size:13px;padding:10px 12px;cursor:pointer;letter-spacing:0}
