@@ -425,8 +425,9 @@
         const rb = g(c.rb) || 'Unknown', home = g(c.hb); rb0 = rb0 || rb;
         const gg = g(c.g) || MAIN;
         const key = [d, gg, rb, id === 'VISITOR' ? 'V:' + name.toLowerCase() + '|' + home : id].join('|');
-        if (A.att[key]) upd++; else add++;
-        A.att[key] = { d, g: gg, rb, id, name, home, age: g(c.ag), st: g(c.st), type: g(c.ty), by: g(c.by) };
+        const rec = { d, g: gg, rb, id, name, home, age: g(c.ag), st: g(c.st), type: g(c.ty), by: g(c.by) }, old = A.att[key], rk = { Present: 2, Absent: 1 };
+        if (old) { upd++; if (old.by !== rec.by && (rk[old.st] || 0) > (rk[rec.st] || 0)) return; } else add++;
+        A.att[key] = rec;
         const hb = BRANCHES.find((b) => b.toLowerCase() === home.toLowerCase());
         if (id !== 'VISITOR' && !A.mem[id] && hb) A.mem[id] = { id, name, gender: '', dob: '', age: g(c.ag), branch: hb, phone: '' };
       });
@@ -543,7 +544,7 @@
   const A_count = (b) => amemAll().filter((m) => m.branch === b).length;
   function aMore() {
     $('#view').innerHTML = '<div class="card"><b>Backup</b><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="backup">Save backup</button><label class="btn line sm grow" style="text-align:center">Restore<input type="file" accept=".json" id="resfile" hidden></label></div></div>' +
-      '<h3>Branches</h3><div class="list">' + S.branches.map((b) => '<div class="mem"><div class="grow"><div class="nm">' + esc(b.name) + '</div><small>' + esc(b.prefix) + ' · ' + A_count(b.name) + ' members imported</small></div><button class="chip" data-act="del-branch" data-b="' + esc(b.name) + '">Remove</button></div>').join('') + '</div><button class="btn line" style="margin-top:8px" data-act="add-branch">+ Add branch</button><button class="btn line" style="margin-top:8px" data-act="branch-file">Branch list file</button>' +
+      '<h3>Branches</h3><div class="list">' + S.branches.map((b) => '<div class="mem"><div class="grow"><div class="nm">' + esc(b.name) + '</div><small>' + esc(b.prefix) + ' · ' + A_count(b.name) + ' members imported</small></div><button class="chip" data-act="bm-export" data-b="' + esc(b.name) + '">Member list</button><button class="chip" data-act="del-branch" data-b="' + esc(b.name) + '">Remove</button></div>').join('') + '</div><button class="btn line" style="margin-top:8px" data-act="add-branch">+ Add branch</button><button class="btn line" style="margin-top:8px" data-act="branch-file">Branch list file</button>' +
       '<h3>This phone</h3><div class="card"><p class="muted" style="margin:0">Signed in as <b>' + esc(S.setup.name) + '</b> · Administrator</p><div class="row" style="margin-top:10px"><button class="btn line sm grow" data-act="change-pin">Change PIN</button><button class="btn line sm grow" data-act="lock">Sign out</button></div></div>' +
       '<h3>Accounts on this phone</h3><div class="list">' + S.accounts.map((a, i) => '<div class="mem"><div class="grow"><div class="nm">' + esc(a.name) + '</div><small>' + esc(a.branch) + (S.setup === a ? ' · signed in' : '') + '</small></div><button class="chip" data-act="del-acc" data-i="' + i + '">Delete</button></div>').join('') + '</div>' +
       '<h3>Clear records</h3><div class="card"><button class="btn danger" data-act="a-clear">Clear all imported branch data</button><button class="btn danger" style="margin-top:8px" data-act="wipe-admin">Delete everything</button></div>';
@@ -700,6 +701,12 @@
       case 'eye': { const i = t.previousElementSibling, show = i.type === 'password'; i.type = show ? 'text' : 'password'; t.textContent = show ? 'Hide' : 'Show'; break; }
       case 'add-branch': branchForm(); break;
       case 'branch-file': await outFile('branches.json', JSON.stringify(S.branches.map((b) => ({ name: b.name, prefix: b.prefix })), null, 2), 'application/json', true); toast('branches.json saved'); break;
+      case 'bm-export': {
+        const b = t.dataset.b, ms = amemAll().filter((m) => m.branch === b).sort((x, y) => x.id.localeCompare(y.id));
+        if (!ms.length) { toast('No members imported for ' + b + ' yet'); break; }
+        await outFile('Charis_' + b + '_Members_' + today() + '.csv', toCSV([['MemberID', 'FullName', 'Gender', 'DateOfBirth', 'AgeGroup', 'HomeBranch', 'Contact', 'LeftDate']].concat(ms.map((m) => [m.id, m.name, m.gender, m.dob, m.age, m.branch, m.phone, m.left || '']))), 'text/csv');
+        toast(b + ' member list ready'); break;
+      }
       case 'go-ns': ui.tab = 'a-mem'; ui.af = 'ns'; render(); break;
       case 'del-branch': {
         const b = t.dataset.b; if (A_count(b)) { toast(b + ' still has imported members'); break; }
